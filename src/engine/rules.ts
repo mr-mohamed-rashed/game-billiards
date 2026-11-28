@@ -220,55 +220,54 @@ export function resolveShotOutcome(ctx: ShotOutcomeContext) {
       if (soundEnabled) playFoulBuzzer();
       if (isOneFifteen) {
         onOneFifteenUncalledCountChange?.(0);
-        for (const entry of pottedList) {
-          const isOpponentBall =
-            shooterGroup !== "unassigned" &&
-            entry.ball.type !== (shooterGroup === "solids" ? "solid" : "stripe");
-          if (entry.ball.number !== 8 && !isOpponentBall) respotBall(entry.ball, balls, tableGeom);
+      }
+
+      // On any foul (e.g. hitting opponent's ball first, scratch, or no hit):
+      // Any of the shooter's own balls potted during this foul must NOT stay down;
+      // it must be respotted (تخرج الكرة وترجع للطاولة) so the shooter cannot benefit from an illegal foul.
+      // However, if the opponent's ball was potted, it stays down (opponent keeps the advantage).
+      for (const entry of pottedList) {
+        if (entry.ball.number !== 8) {
+          if (shooterGroup === "unassigned") {
+            respotBall(entry.ball, balls, tableGeom);
+          } else {
+            const isShooterBall =
+              entry.ball.type === (shooterGroup === "solids" ? "solid" : "stripe");
+            if (isShooterBall) {
+              respotBall(entry.ball, balls, tableGeom);
+            }
+          }
         }
       }
+
       if (!isPractice) {
         const nextTurn = activeShooter === "human" ? "bot" : "human";
-        if (cueScratched) {
-          if (nextTurn === "human") {
-            const freePos = findFreeCueBallPos(balls, tableGeom, baulkLineMaxX);
-            onTurnChange("human");
-            onBallInHand(freePos);
-            onMessage(
-              isOneFifteen
-                ? `✋ فاول على الخصم (${foulReason}): ضع الكرة البيضاء خلف خط البداية!`
-                : `✋ فاول على الخصم (${foulReason}): اسحب الكرة البيضاء في أي مكان!`
-            );
-          } else {
-            // Ensure cue ball is safely placed on table immediately before Bot shoots
-            placeCueBallSafely(balls, tableGeom, baulkLineMaxX);
-            onBallInHand(null);
-            onTurnChange("bot");
-            onMessage(`⚠️ فاول عليك (${foulReason}): دور الخصم.`);
-          }
-        } else {
-          // Non-scratch foul (e.g. hitting opponent's ball first): turn passes WITHOUT moving the cue ball
-          onBallInHand(null);
-          onTurnChange(nextTurn);
-          onMessage(
-            nextTurn === "human"
-              ? `✋ فاول على الخصم (${foulReason}): دورك الآن من مكان الكرة!`
-              : `⚠️ فاول عليك (${foulReason}): انتقل المضرب للخصم (بدون تحريك الجيست).`
-          );
-        }
-      } else {
-        if (cueScratched) {
+        if (nextTurn === "human") {
           const freePos = findFreeCueBallPos(balls, tableGeom, baulkLineMaxX);
+          onTurnChange("human");
           onBallInHand(freePos);
           onMessage(
             isOneFifteen
-              ? `✋ فاول (${foulReason}): ضع الكرة البيضاء خلف خط البداية!`
-              : `✋ فاول (${foulReason}): ضع الكرة البيضاء!`
+              ? `✋ فاول على الخصم (${foulReason}): الكرة البيضاء بيدك خلف خط البداية والمضرب لك!`
+              : `✋ فاول على الخصم (${foulReason}): الكرة البيضاء بيدك في أي مكان والمضرب لك!`
           );
         } else {
+          // Foul on human: Turn and cue ball go to Bot
+          placeCueBallSafely(balls, tableGeom, baulkLineMaxX);
           onBallInHand(null);
-          onMessage(`⚠️ فاول (${foulReason})!`);
+          onTurnChange("bot");
+          onMessage(
+            `⚠️ فاول عليك (${foulReason}): انتقل المضرب والكرة البيضاء للخصم.`
+          );
         }
+      } else {
+        const freePos = findFreeCueBallPos(balls, tableGeom, baulkLineMaxX);
+        onBallInHand(freePos);
+        onMessage(
+          isOneFifteen
+            ? `✋ فاول (${foulReason}): ضع الكرة البيضاء خلف خط البداية!`
+            : `✋ فاول (${foulReason}): الكرة البيضاء بيدك في أي مكان!`
+        );
       }
       return;
     }
