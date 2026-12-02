@@ -613,6 +613,75 @@ export function renderTableScene({
     ctx.restore();
   }
 
+  // 4c. White Gloved Hand Grabbing Cue Ball (only visible while pressing & dragging the ball)
+  if (isDraggingBall && !isShooting && (turn === "human" || isPractice)) {
+    const grabPos =
+      isBallInHand && ballInHandHoverPos
+        ? ballInHandHoverPos
+        : cueBall && !cueBall.isPotted
+        ? cueBall
+        : null;
+    if (grabPos) {
+      const s = ballRadius / 11.5;
+      ctx.save();
+      ctx.translate(grabPos.x, grabPos.y);
+      ctx.scale(s, s);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 3;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      // Palm + cuff
+      ctx.beginPath();
+      ctx.moveTo(-11, 2);
+      ctx.quadraticCurveTo(-13, 12, -8, 17);
+      ctx.lineTo(-7.5, 22);
+      ctx.lineTo(7.5, 22);
+      ctx.lineTo(8, 16.5);
+      ctx.quadraticCurveTo(12.5, 11, 11.5, 1);
+      ctx.quadraticCurveTo(10, -6, 0, -6.5);
+      ctx.quadraticCurveTo(-10, -6, -11, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Cuff band
+      ctx.shadowColor = "transparent";
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(-7.5, 18.2, 15, 3.6);
+      ctx.strokeRect(-7.5, 18.2, 15, 3.6);
+
+      // Four white gloved fingers gripping over the top of the cue ball
+      const fingers: Array<[number, number, number, number]> = [
+        [-7.8, -8.5, 4.2, 9.5],
+        [-3.2, -10.5, 4.4, 11.0],
+        [1.6, -10.2, 4.4, 10.6],
+        [6.3, -8.0, 4.0, 9.0],
+      ];
+      ctx.fillStyle = "#ffffff";
+      for (let fi = 0; fi < fingers.length; fi++) {
+        const [fx, fy, fw, fh] = fingers[fi];
+        ctx.beginPath();
+        ctx.roundRect(fx, fy, fw, fh, 2.1);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Thumb gripping from the left side
+      ctx.beginPath();
+      ctx.roundRect(-14.2, 1.0, 6.2, 4.4, 2.2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
   // 5. Aim Line Raycasting + Cue Ball Post-Collision Path + Bank Preview + Cue Stick
   const canShowAim =
     !isShooting && cueBall && !cueBall.isPotted && (turn === "human" || isPractice || isBotAiming);

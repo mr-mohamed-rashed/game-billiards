@@ -48,11 +48,6 @@ import { TableHUD } from "@/components/TableHUD";
 import { PowerMeter } from "@/components/PowerMeter";
 import { TableEntranceOverlay } from "@/components/TableEntranceOverlay";
 
-const HAND_OPEN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M11 14V6.5a1.5 1.5 0 0 1 3 0V12.5m0-6.5a1.5 1.5 0 0 1 3 0V12.5m0-5.5a1.5 1.5 0 0 1 3 0V13.5m0-4.5a1.5 1.5 0 0 1 3 0v7.5c0 4.2-2.6 7.3-6.5 7.8v2.2h-7v-2.2c-2.3-.8-4-2.5-5.3-4.8l-2.1-3.5a1.4 1.4 0 0 1 2.2-1.7L9.5 16V14Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="10.5" y="25" width="9" height="3.2" rx="1" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.6"/></svg>`;
-const HAND_GRAB_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M9.5 15.5v-2.8a1.6 1.6 0 0 1 3.2 0v1.3m0-2.2a1.6 1.6 0 0 1 3.2 0v2.2m0-1.6a1.6 1.6 0 0 1 3.2 0v2.2m0-.6a1.6 1.6 0 0 1 3.2 0v4.5c0 3.7-2.4 6.3-6.1 6.7v2.3h-6.8v-2.3c-2.2-.8-3.8-2.4-4.8-4.6l-1.3-2.9a1.5 1.5 0 0 1 2.4-1.7l1.9 1.9Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.7 14v2.5M15.9 14v2.5M19.1 14.5v2" stroke="#0f172a" stroke-width="1.5" stroke-linecap="round"/><rect x="10.2" y="25.2" width="8.8" height="3.2" rx="1" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.6"/></svg>`;
-const CURSOR_HAND_OPEN = `url("data:image/svg+xml,${encodeURIComponent(HAND_OPEN_SVG)}") 16 16, grab`;
-const CURSOR_HAND_GRAB = `url("data:image/svg+xml,${encodeURIComponent(HAND_GRAB_SVG)}") 16 16, grabbing`;
-
 export default function BilliardsStandalonePage() {
   return (
     <Suspense
@@ -957,12 +952,12 @@ function CueMasterApp() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (isDraggingBallInHandRef.current || isDraggingBreakCueRef.current) {
-      canvas.style.cursor = CURSOR_HAND_GRAB;
+      canvas.style.cursor = "grabbing";
       return;
     }
     const canInteract = (turnRef.current === "human" || isPracticeRef.current) && !isShootingRef.current;
     if (canInteract && (isHoveringBallInHandRef.current || isHoveringBreakCueRef.current)) {
-      canvas.style.cursor = CURSOR_HAND_OPEN;
+      canvas.style.cursor = "grab";
       return;
     }
     canvas.style.cursor = canInteract ? "crosshair" : "default";

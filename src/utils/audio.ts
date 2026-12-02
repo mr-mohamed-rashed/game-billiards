@@ -1,100 +1,8 @@
 let sharedAudioCtx: AudioContext | null = null;
 let sharedClackNoiseBuffer: AudioBuffer | null = null;
 let sharedCueNoiseBuffer: AudioBuffer | null = null;
-let cueHitTrimmedBuffer: AudioBuffer | null = null;
-let cueHitLoadPromise: Promise<void> | null = null;
 let lastClackSoundTime = 0;
 let lastCushionSoundTime = 0;
-
-/**
- * Loads `/sounds/billiard-cue-hit.mp3` (Freesound KVV_Audio "SPRTIndor-BILLIARDS_Billiard Ball Cue Hit 01"),
- * trims all leading silence right up to the transient onset before the peak so playback
- * is instantaneous with zero delay, normalizes gain, and keeps a crisp 0.55s decay tail.
- */
-function ensureCueHitBufferLoaded(ctx: AudioContext): void {
-  if (cueHitTrimmedBuffer || cueHitLoadPromise || typeof fetch === "undefined") return;
-  cueHitLoadPromise = fetch("/sounds/billiard-cue-hit.mp3")
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.arrayBuffer();
-    })
-    .then((arr) => ctx.decodeAudioData(arr))
-    .then((decoded) => {
-      const sr = decoded.sampleRate;
-      const ch0 = decoded.getChannelData(0);
-      const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : null;
-
-      // 1. Locate peak sample across channels
-      let maxAmp = 0;
-      let peakIdx = 0;
-      for (let i = 0; i < decoded.length; i++) {
-        const amp = Math.max(Math.abs(ch0[i]), ch1 ? Math.abs(ch1[i]) : 0);
-        if (amp > maxAmp) {
-          maxAmp = amp;
-          peakIdx = i;
-        }
-      }
-      if (maxAmp <= 0.0001) return;
-
-      // 2. Walk backward up to 12ms from peak to find exact transient onset (cuts leading silence)
-      const lookbackSamples = Math.floor(sr * 0.012);
-      const threshold = maxAmp * 0.08;
-      let onsetIdx = Math.max(0, peakIdx - lookbackSamples);
-      for (let i = Math.max(0, peakIdx - lookbackSamples); i <= peakIdx; i++) {
-        const amp = Math.max(Math.abs(ch0[i]), ch1 ? Math.abs(ch1[i]) : 0);
-        if (amp >= threshold) {
-          onsetIdx = Math.max(0, i - Math.floor(sr * 0.001));
-          break;
-        }
-      }
-
-      // 3. Slice tight 0.55s hit window, normalize to 0.95, and apply 35ms tail fade-out
-      const maxLen = Math.min(decoded.length - onsetIdx, Math.floor(sr * 0.55));
-      if (maxLen <= 0) return;
-
-      const trimmed = ctx.createBuffer(decoded.numberOfChannels, maxLen, sr);
-      const norm = 0.95 / maxAmp;
-      const fadeSamples = Math.min(maxLen, Math.floor(sr * 0.035));
-
-      for (let c = 0; c < decoded.numberOfChannels; c++) {
-        const src = decoded.getChannelData(c);
-        const dst = trimmed.getChannelData(c);
-        for (let i = 0; i < maxLen; i++) {
-          let sample = src[onsetIdx + i] * norm;
-          if (i >= maxLen - fadeSamples) {
-            sample *= (maxLen - i) / fadeSamples;
-          }
-          dst[i] = sample;
-        }
-      }
-
-      cueHitTrimmedBuffer = trimmed;
-    })
-    .catch(() => {
-      cueHitLoadPromise = null;
-    });
-}
-
-function playCueHitSample(ctx: AudioContext, volume: number, basePitch: number): boolean {
-  ensureCueHitBufferLoaded(ctx);
-  if (!cueHitTrimmedBuffer) return false;
-
-  const t = ctx.currentTime;
-  const source = ctx.createBufferSource();
-  source.buffer = cueHitTrimmedBuffer;
-
-  // ±5% pitch variation so consecutive hits never sound robotic
-  const pitchVar = 0.95 + Math.random() * 0.1;
-  source.playbackRate.setValueAtTime(basePitch * pitchVar, t);
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(Math.min(1.0, Math.max(0.05, volume)), t);
-
-  source.connect(gain);
-  gain.connect(ctx.destination);
-  source.start(t);
-  return true;
-}
 
 export function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -106,9 +14,6 @@ export function getAudioContext(): AudioContext | null {
   }
   if (sharedAudioCtx && sharedAudioCtx.state === "suspended") {
     sharedAudioCtx.resume().catch(() => {});
-  }
-  if (sharedAudioCtx) {
-    ensureCueHitBufferLoaded(sharedAudioCtx);
   }
   return sharedAudioCtx;
 }
@@ -157,10 +62,6 @@ export function playBallClack(relativeSpeed: number) {
 
   const intensity = Math.min(1.0, Math.max(0.08, relativeSpeed / 16));
   const vol = Math.pow(intensity, 0.85);
-
-  // Use the real Freesound billiard hit sample (trimmed to peak, ±5% pitch variation)
-  if (playCueHitSample(ctx, vol * 0.92, 1.04)) return;
-
   const pitchVar = 0.95 + Math.random() * 0.1;
 
   // 1. Instantaneous elastic contact transient (crisp high-frequency click)
@@ -288,10 +189,6 @@ export function playCueStrike(power: number) {
 
   const intensity = Math.min(1.0, Math.max(0.15, power / 100));
   const vol = Math.pow(intensity, 0.8);
-
-  // Use the real Freesound billiard hit sample (trimmed to peak, ±5% pitch variation)
-  if (playCueHitSample(ctx, vol * 0.95, 0.96)) return;
-
   const pitchVar = 0.95 + Math.random() * 0.1;
 
   // 1. Dry leather tip / chalk transient
