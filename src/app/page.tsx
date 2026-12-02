@@ -28,6 +28,7 @@ import {
 import {
   clampBallInHandPos,
   computeBotShot,
+  findBestBotCueBallPos,
   findFreeCueBallPos,
   getCueForceMultiplier,
   initBallsRack,
@@ -183,6 +184,7 @@ function CueMasterApp() {
   const isShootingRef = useRef(false);
   const botAimVisibleRef = useRef(false);
   const isBallInHandRef = useRef(false);
+  const botBallInHandRef = useRef(false);
   const mustShootForwardFromBaulkRef = useRef(false);
   const oneFifteenUncalledCountRef = useRef<0 | 1>(0);
   const oneFifteenHumanEightPocketRef = useRef<number | null>(null);
@@ -383,7 +385,10 @@ function CueMasterApp() {
             : "⏱️ انتهى وقت الخصم! الفاول لصالحك، اسحب الكرة البيضاء في أي مكان!"
         );
       } else {
-        placeCueBallSafely(ballsRef.current, activeGeom, baulkMaxX);
+        if (ballsRef.current[0]?.isPotted) {
+          placeCueBallSafely(ballsRef.current, activeGeom, baulkMaxX);
+        }
+        botBallInHandRef.current = true;
         isBallInHandRef.current = false;
         mustShootForwardFromBaulkRef.current = modeRef.current === "one-fifteen";
         setIsBallInHand(false);
@@ -429,6 +434,7 @@ function CueMasterApp() {
     snookerOnColorAfterRedRef.current = false;
     turnRef.current = "human";
     isBallInHandRef.current = false;
+    botBallInHandRef.current = false;
     mustShootForwardFromBaulkRef.current = false;
     oneFifteenUncalledCountRef.current = 0;
     setOneFifteenUncalledCount(0);
@@ -838,6 +844,9 @@ function CueMasterApp() {
             }
             setIsBallInHand(enabled);
           },
+          onBotBallInHand: () => {
+            botBallInHandRef.current = true;
+          },
           onMessage: setTurnMessage,
         });
 
@@ -897,6 +906,7 @@ function CueMasterApp() {
         ballInHandHoverPosRef.current = { x: clamped.x, y: clamped.y };
         if (finalize) {
           isBallInHandRef.current = false;
+    botBallInHandRef.current = false;
           setIsBallInHand(false);
           setTurnMessage(
             modeRef.current === "one-fifteen" && mustShootForwardFromBaulkRef.current
@@ -919,6 +929,7 @@ function CueMasterApp() {
     const cueBall = ballsRef.current[0];
     if (cueBall && !cueBall.isPotted) {
       isBallInHandRef.current = false;
+    botBallInHandRef.current = false;
       setIsBallInHand(false);
       setTurnMessage(
         modeRef.current === "one-fifteen" && mustShootForwardFromBaulkRef.current
@@ -1451,6 +1462,9 @@ function CueMasterApp() {
           modeRef.current === "snooker" || modeRef.current === "one-fifteen"
             ? getBreakLineX(modeRef.current, activeGeom)
             : undefined;
+        const hasBallInHand = botBallInHandRef.current || cueBall.isPotted;
+        botBallInHandRef.current = false;
+
         if (cueBall.isPotted) {
           placeCueBallSafely(ballsRef.current, activeGeom, baulkMaxX);
           if (modeRef.current === "one-fifteen") {
@@ -1460,86 +1474,131 @@ function CueMasterApp() {
 
         const snookerTarget = getSnookerTargetInfo(ballsRef.current, snookerOnColorAfterRedRef.current);
         const matchDiff = getMatchDifficulty(stakeRef.current, isPracticeRef.current, modeRef.current);
-        const plan = computeBotShot(
-          ballsRef.current,
-          botGroupRef.current,
-          modeRef.current,
-          activeGeom,
-          snookerTarget,
-          matchDiff.botAimError,
-          modeRef.current === "one-fifteen" && mustShootForwardFromBaulkRef.current
-        );
-        if (!plan) return;
+        const mustForwardFromBaulk =
+          modeRef.current === "one-fifteen" && mustShootForwardFromBaulkRef.current;
 
-        calledPocketIdRef.current = plan.pocketId;
-        setCalledPocketId(plan.pocketId);
-        activeShotCalledPocketRef.current = plan.pocketId;
-        setTurnMessage(
-          plan.pocketId === null && modeRef.current === "one-fifteen"
-            ? "🤖 الخصم يلعب ضربة أمان بدون تحديد جيب..."
-            : "🤖 الخصم يوجّه العصا نحو الهدف..."
-        );
-
-        const startAngle = aimAngleRef.current;
-        // Shortest wrapped delta angle
-        let deltaAngle = ((plan.angle - startAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
-        if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
-
-        const targetPower = Math.min(95, Math.max(35, Math.round((plan.speed / 36) * 100)));
-        botAimVisibleRef.current = true;
-        powerRef.current = 0;
-
-        const aimStart = performance.now();
-        const AIM_SWEEP_MS = 650;
-        const PULL_BACK_MS = 380;
-
-        const animateBotAim = (now: number) => {
+        const beginAimAndStrike = () => {
           if (cancelled) return;
-          const elapsed = now - aimStart;
+          const plan = computeBotShot(
+            ballsRef.current,
+            botGroupRef.current,
+            modeRef.current,
+            activeGeom,
+            snookerTarget,
+            matchDiff.botAimError,
+            mustForwardFromBaulk
+          );
+          if (!plan) return;
 
-          if (elapsed < AIM_SWEEP_MS) {
-            const t = elapsed / AIM_SWEEP_MS;
-            const eased = 1 - Math.pow(1 - t, 3);
-            aimAngleRef.current = startAngle + deltaAngle * eased;
-            powerRef.current = 0;
-            aimRaf = requestAnimationFrame(animateBotAim);
-            return;
-          }
+          calledPocketIdRef.current = plan.pocketId;
+          setCalledPocketId(plan.pocketId);
+          activeShotCalledPocketRef.current = plan.pocketId;
+          setTurnMessage(
+            plan.pocketId === null && modeRef.current === "one-fifteen"
+              ? "🤖 الخصم يلعب ضربة أمان بدون تحديد جيب..."
+              : "🤖 الخصم يوجّه العصا نحو الهدف..."
+          );
 
-          aimAngleRef.current = plan.angle;
-          const pullElapsed = elapsed - AIM_SWEEP_MS;
-          if (pullElapsed < PULL_BACK_MS) {
-            const pt = pullElapsed / PULL_BACK_MS;
-            const easedPull = 1 - Math.pow(1 - pt, 2);
-            powerRef.current = Math.round(targetPower * easedPull);
-            aimRaf = requestAnimationFrame(animateBotAim);
-            return;
-          }
+          const startAngle = aimAngleRef.current;
+          // Shortest wrapped delta angle
+          let deltaAngle = ((plan.angle - startAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
 
-          powerRef.current = targetPower;
-          strikeTimer = setTimeout(() => {
+          const targetPower = Math.min(95, Math.max(35, Math.round((plan.speed / 36) * 100)));
+          botAimVisibleRef.current = true;
+          powerRef.current = 0;
+
+          const aimStart = performance.now();
+          const AIM_SWEEP_MS = 650;
+          const PULL_BACK_MS = 380;
+
+          const animateBotAim = (now: number) => {
             if (cancelled) return;
-            botAimVisibleRef.current = false;
-            powerRef.current = 0;
-            wasBreakShotRef.current = isBreakShotRef.current;
-            isBreakShotRef.current = false;
-            setIsBreakShot(false);
-            activeShotAimAngleRef.current = plan.angle;
-            spinAppliedInCurrentShotRef.current = false;
-            shotStartPosRef.current = { x: cueBall.x, y: cueBall.y };
-            cinematicTriggeredThisShotRef.current = false;
-            for (let i = 0; i < ballsRef.current.length; i++) ballsRef.current[i].railBounces = 0;
+            const elapsed = now - aimStart;
 
-            isShootingRef.current = true;
-            setIsShooting(true);
-            if (soundEnabledRef.current) playCueStrike(targetPower);
-            cueBall.spinSide = 0;
-            cueBall.vx = Math.cos(plan.angle) * plan.speed;
-            cueBall.vy = Math.sin(plan.angle) * plan.speed;
-          }, 180);
+            if (elapsed < AIM_SWEEP_MS) {
+              const t = elapsed / AIM_SWEEP_MS;
+              const eased = 1 - Math.pow(1 - t, 3);
+              aimAngleRef.current = startAngle + deltaAngle * eased;
+              powerRef.current = 0;
+              aimRaf = requestAnimationFrame(animateBotAim);
+              return;
+            }
+
+            aimAngleRef.current = plan.angle;
+            const pullElapsed = elapsed - AIM_SWEEP_MS;
+            if (pullElapsed < PULL_BACK_MS) {
+              const pt = pullElapsed / PULL_BACK_MS;
+              const easedPull = 1 - Math.pow(1 - pt, 2);
+              powerRef.current = Math.round(targetPower * easedPull);
+              aimRaf = requestAnimationFrame(animateBotAim);
+              return;
+            }
+
+            powerRef.current = targetPower;
+            strikeTimer = setTimeout(() => {
+              if (cancelled) return;
+              botAimVisibleRef.current = false;
+              powerRef.current = 0;
+              wasBreakShotRef.current = isBreakShotRef.current;
+              isBreakShotRef.current = false;
+              setIsBreakShot(false);
+              activeShotAimAngleRef.current = plan.angle;
+              spinAppliedInCurrentShotRef.current = false;
+              shotStartPosRef.current = { x: cueBall.x, y: cueBall.y };
+              cinematicTriggeredThisShotRef.current = false;
+              for (let i = 0; i < ballsRef.current.length; i++) ballsRef.current[i].railBounces = 0;
+
+              isShootingRef.current = true;
+              setIsShooting(true);
+              if (soundEnabledRef.current) playCueStrike(targetPower);
+              cueBall.spinSide = 0;
+              cueBall.vx = Math.cos(plan.angle) * plan.speed;
+              cueBall.vy = Math.sin(plan.angle) * plan.speed;
+            }, 180);
+          };
+
+          aimRaf = requestAnimationFrame(animateBotAim);
         };
 
-        aimRaf = requestAnimationFrame(animateBotAim);
+        if (hasBallInHand) {
+          const targetPos = findBestBotCueBallPos(
+            ballsRef.current,
+            botGroupRef.current,
+            modeRef.current,
+            activeGeom,
+            snookerTarget,
+            baulkMaxX,
+            mustForwardFromBaulk
+          );
+          const dragStartX = cueBall.x;
+          const dragStartY = cueBall.y;
+          const dragDist = Math.hypot(targetPos.x - dragStartX, targetPos.y - dragStartY);
+
+          if (dragDist > 4) {
+            setTurnMessage("🤖 الخصم يسحب الكرة البيضاء للمكان المناسب...");
+            const dragStart = performance.now();
+            const DRAG_MS = 460;
+            const animateBallDrag = (now: number) => {
+              if (cancelled) return;
+              const t = Math.min(1, (now - dragStart) / DRAG_MS);
+              const eased = 1 - Math.pow(1 - t, 3);
+              cueBall.x = dragStartX + (targetPos.x - dragStartX) * eased;
+              cueBall.y = dragStartY + (targetPos.y - dragStartY) * eased;
+              if (t < 1) {
+                aimRaf = requestAnimationFrame(animateBallDrag);
+              } else {
+                cueBall.x = targetPos.x;
+                cueBall.y = targetPos.y;
+                beginAimAndStrike();
+              }
+            };
+            aimRaf = requestAnimationFrame(animateBallDrag);
+            return;
+          }
+        }
+
+        beginAimAndStrike();
       }, 480);
 
       return () => {

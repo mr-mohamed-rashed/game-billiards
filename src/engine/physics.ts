@@ -17,7 +17,7 @@ import {
   getPlayBounds,
   getSnookerSpots,
 } from "@/types/billiards";
-import { playBallClack, playPocketDrop } from "@/utils/audio";
+import { playBallClack, playCushionBounce, playPocketDrop } from "@/utils/audio";
 
 export function clampBallInHandPos(
   x: number,
@@ -66,7 +66,7 @@ export function findFreeCueBallPos(
   const rawHeadX =
     maxAllowedX !== undefined
       ? Math.max(bounds.minX + 18, maxAllowedX - 28)
-      : bounds.minX + (bounds.maxX - bounds.minX) * 0.25;
+      : bounds.minX + (bounds.maxX - bounds.minX) * 0.5;
   const headX = clampBallInHandPos(rawHeadX, centerY, geom, maxAllowedX, r).x;
   const startY = maxAllowedX !== undefined ? centerY + 22 : centerY;
   const minGap = r * 2.25;
@@ -498,7 +498,7 @@ export function stepPhysics({
         applyRailSpin(0, 1);
         if (speed > 1.0) {
           ball.railBounces = (ball.railBounces || 0) + 1;
-          if (soundEnabled) playBallClack(speed);
+          if (soundEnabled) playCushionBounce(speed);
         }
       }
       if (
@@ -511,7 +511,7 @@ export function stepPhysics({
         applyRailSpin(0, -1);
         if (speed > 1.0) {
           ball.railBounces = (ball.railBounces || 0) + 1;
-          if (soundEnabled) playBallClack(speed);
+          if (soundEnabled) playCushionBounce(speed);
         }
       }
       if (ball.x < bounds.minX && ball.y > railSpans.leftTopEndY && ball.y < railSpans.leftBotStartY) {
@@ -520,7 +520,7 @@ export function stepPhysics({
         applyRailSpin(1, 0);
         if (speed > 1.0) {
           ball.railBounces = (ball.railBounces || 0) + 1;
-          if (soundEnabled) playBallClack(speed);
+          if (soundEnabled) playCushionBounce(speed);
         }
       }
       if (ball.x > bounds.maxX && ball.y > railSpans.rightTopEndY && ball.y < railSpans.rightBotStartY) {
@@ -529,7 +529,7 @@ export function stepPhysics({
         applyRailSpin(-1, 0);
         if (speed > 1.0) {
           ball.railBounces = (ball.railBounces || 0) + 1;
-          if (soundEnabled) playBallClack(speed);
+          if (soundEnabled) playCushionBounce(speed);
         }
       }
 
@@ -552,7 +552,7 @@ export function stepPhysics({
               ball.vy -= (1 + CUSHION_BOUNCE) * vn * ny;
               if (Math.abs(vn) > 1.0) {
                 ball.railBounces = (ball.railBounces || 0) + 1;
-                if (soundEnabled) playBallClack(Math.abs(vn));
+                if (soundEnabled) playCushionBounce(Math.abs(vn));
               }
             }
           }
@@ -836,21 +836,14 @@ export interface BotShotPlan {
   speed: number;
 }
 
-// Smart Cut-Shot / Ghost-Ball Bot AI with Line-of-Sight Obstruction Check
-export function computeBotShot(
+function getBotCandidateTargets(
   balls: Ball[],
   botGroup: BallGroup,
   mode: GameMode,
-  geom: TableGeometry = DEFAULT_TABLE_GEOMETRY,
+  geom: TableGeometry,
   snookerTarget?: SnookerTargetInfo,
-  botAimError: number = 0.048,
   mustShootForwardFromBaulk: boolean = false
-): BotShotPlan | null {
-  const cueBall = balls[0];
-  if (!cueBall || cueBall.isPotted) return null;
-  const ballRadius = cueBall.radius || getModeBallRadius(mode);
-  const bounds = getPlayBounds(geom, ballRadius);
-  const { pockets } = geom;
+): Ball[] {
   const breakLineX = getBreakLineX(mode, geom);
 
   const candidateBalls = balls.filter((b) => {
@@ -871,15 +864,138 @@ export function computeBotShot(
     return true;
   });
 
+  if (candidateBalls.length > 0) return candidateBalls;
+
   const fallbackPool = balls.filter(
     (b) => !b.isPotted && b.type !== "cue" && (!mustShootForwardFromBaulk || b.x >= breakLineX)
   );
-  const targets =
-    candidateBalls.length > 0
-      ? candidateBalls
-      : fallbackPool.length > 0
-      ? fallbackPool
-      : balls.filter((b) => !b.isPotted && b.type !== "cue");
+  if (fallbackPool.length > 0) return fallbackPool;
+
+  return balls.filter((b) => !b.isPotted && b.type !== "cue");
+}
+
+/**
+ * Picks the optimal legal cue-ball placement for the bot when it has Ball-in-Hand.
+ * In 8-Ball ("شوتس"), maxAllowedX is undefined so the bot can place the cue ball
+ * anywhere on the table (lining up a clean straight-in or easy cut shot).
+ */
+export function findBestBotCueBallPos(
+  balls: Ball[],
+  botGroup: BallGroup,
+  mode: GameMode,
+  geom: TableGeometry = DEFAULT_TABLE_GEOMETRY,
+  snookerTarget?: SnookerTargetInfo,
+  maxAllowedX?: number,
+  mustShootForwardFromBaulk: boolean = false
+): { x: number; y: number } {
+  const ballRadius = balls[0]?.radius || getModeBallRadius(mode);
+  const bounds = getPlayBounds(geom, ballRadius);
+  const { pockets } = geom;
+  const targets = getBotCandidateTargets(
+    balls,
+    botGroup,
+    mode,
+    geom,
+    snookerTarget,
+    mustShootForwardFromBaulk
+  );
+  if (targets.length === 0) return findFreeCueBallPos(balls, geom, maxAllowedX);
+
+  const minGap = ballRadius * 2.25;
+  const isFreeSpot = (cx: number, cy: number) =>
+    !balls.some((b, idx) => idx > 0 && !b.isPotted && Math.hypot(b.x - cx, b.y - cy) < minGap);
+
+  const distMultipliers = [4.5, 6.8, 9.5, 13.0];
+  const angleOffsets = [0, 0.16, -0.16, 0.34, -0.34];
+
+  let bestScore = -Infinity;
+  let bestPos: { x: number; y: number } | null = null;
+
+  for (let ti = 0; ti < targets.length; ti++) {
+    const target = targets[ti];
+    const ignore = new Set<number>([0, target.id]);
+
+    for (let pi = 0; pi < pockets.length; pi++) {
+      const p = pockets[pi];
+      if (mode === "one-fifteen") {
+        if (target.number === 1 && p.id !== ONE_FIFTEEN_POCKET_1) continue;
+        if (target.number === 15 && p.id !== ONE_FIFTEEN_POCKET_15) continue;
+      }
+
+      const toPx = p.x - target.x;
+      const toPy = p.y - target.y;
+      const distBP = Math.hypot(toPx, toPy);
+      if (distBP < 1) continue;
+
+      const uBPx = toPx / distBP;
+      const uBPy = toPy / distBP;
+      const gx = target.x - uBPx * (ballRadius * 2);
+      const gy = target.y - uBPy * (ballRadius * 2);
+      if (gx < bounds.minX || gx > bounds.maxX || gy < bounds.minY || gy > bounds.maxY) continue;
+
+      const clearBallToPocket = isSegmentClear(target.x, target.y, p.x, p.y, balls, ignore, ballRadius);
+      const baseAngle = Math.atan2(uBPy, uBPx);
+
+      for (let ai = 0; ai < angleOffsets.length; ai++) {
+        const offset = angleOffsets[ai];
+        const shotAngle = baseAngle + offset;
+        const dirX = Math.cos(shotAngle);
+        const dirY = Math.sin(shotAngle);
+        if (mustShootForwardFromBaulk && dirX <= 0.08) continue;
+
+        for (let di = 0; di < distMultipliers.length; di++) {
+          const dist = ballRadius * distMultipliers[di];
+          const cx = gx - dirX * dist;
+          const cy = gy - dirY * dist;
+
+          const clamped = clampBallInHandPos(cx, cy, geom, maxAllowedX, ballRadius);
+          if (Math.hypot(clamped.x - cx, clamped.y - cy) > 2) continue;
+          if (!isFreeSpot(cx, cy)) continue;
+          if (!isSegmentClear(cx, cy, gx, gy, balls, ignore, ballRadius)) continue;
+
+          const idealDist = ballRadius * 6.8;
+          const score =
+            (clearBallToPocket ? 300 : 0) +
+            Math.cos(offset) * 120 -
+            Math.abs(dist - idealDist) * 0.25 -
+            distBP * 0.06;
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestPos = { x: cx, y: cy };
+          }
+        }
+      }
+    }
+  }
+
+  return bestPos ?? findFreeCueBallPos(balls, geom, maxAllowedX);
+}
+
+// Smart Cut-Shot / Ghost-Ball Bot AI with Line-of-Sight Obstruction Check
+export function computeBotShot(
+  balls: Ball[],
+  botGroup: BallGroup,
+  mode: GameMode,
+  geom: TableGeometry = DEFAULT_TABLE_GEOMETRY,
+  snookerTarget?: SnookerTargetInfo,
+  botAimError: number = 0.048,
+  mustShootForwardFromBaulk: boolean = false
+): BotShotPlan | null {
+  const cueBall = balls[0];
+  if (!cueBall || cueBall.isPotted) return null;
+  const ballRadius = cueBall.radius || getModeBallRadius(mode);
+  const bounds = getPlayBounds(geom, ballRadius);
+  const { pockets } = geom;
+
+  const targets = getBotCandidateTargets(
+    balls,
+    botGroup,
+    mode,
+    geom,
+    snookerTarget,
+    mustShootForwardFromBaulk
+  );
   if (targets.length === 0) return null;
 
   let bestScore = -Infinity;

@@ -1,6 +1,8 @@
 let sharedAudioCtx: AudioContext | null = null;
-let sharedNoiseBuffer: AudioBuffer | null = null;
+let sharedClackNoiseBuffer: AudioBuffer | null = null;
+let sharedCueNoiseBuffer: AudioBuffer | null = null;
 let lastClackSoundTime = 0;
+let lastCushionSoundTime = 0;
 
 export function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -23,57 +25,138 @@ export function unlockAudio() {
   }
 }
 
+function getNoiseBuffer(
+  ctx: AudioContext,
+  durationSec: number,
+  decaySec: number,
+  cache: "clack" | "cue"
+): AudioBuffer {
+  const existing = cache === "clack" ? sharedClackNoiseBuffer : sharedCueNoiseBuffer;
+  if (existing && existing.sampleRate === ctx.sampleRate) {
+    return existing;
+  }
+  const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const output = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * decaySec));
+  }
+  if (cache === "clack") sharedClackNoiseBuffer = buffer;
+  else sharedCueNoiseBuffer = buffer;
+  return buffer;
+}
+
+/**
+ * Realistic phenolic-resin billiard ball-to-ball collision ("clack").
+ * Uses fixed high-Q modal partials + ultra-short contact transient (no pitch sweep,
+ * which avoids the hollow plastic/ping-pong "bloink" sound).
+ */
 export function playBallClack(relativeSpeed: number) {
   const now = performance.now();
-  if (now - lastClackSoundTime < 45) return;
+  if (now - lastClackSoundTime < 26) return;
   lastClackSoundTime = now;
 
   const ctx = getAudioContext();
   if (!ctx || ctx.state === "suspended") return;
   const t = ctx.currentTime;
 
-  const vol = Math.min(1.0, Math.max(0.12, relativeSpeed / 18));
+  const intensity = Math.min(1.0, Math.max(0.08, relativeSpeed / 16));
+  const vol = Math.pow(intensity, 0.85);
+  const pitchVar = 0.97 + Math.random() * 0.06;
+
+  // 1. Instantaneous elastic contact transient (crisp high-frequency click)
+  try {
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = getNoiseBuffer(ctx, 0.014, 0.0022, "clack");
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = "bandpass";
+    hp.frequency.setValueAtTime(3400 * pitchVar, t);
+    hp.Q.setValueAtTime(1.4, t);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(vol * 0.65, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.014);
+
+    noiseSrc.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noiseSrc.start(t);
+  } catch {}
+
+  // 2. Solid phenolic resin modal resonances (fixed frequencies, fast decay)
+  const modes: Array<[number, number, number]> = [
+    [2280 * pitchVar, 0.34, 0.018],
+    [3560 * pitchVar, 0.22, 0.013],
+    [5150 * pitchVar, 0.12 * (0.5 + 0.5 * intensity), 0.009],
+  ];
+
+  for (let i = 0; i < modes.length; i++) {
+    const [freq, amp, decay] = modes[i];
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, t);
+
+    gain.gain.setValueAtTime(vol * amp, t);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + decay);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + decay + 0.003);
+  }
+
+  // 3. Subtle slate/mass body thud for physical weight
+  const bodyOsc = ctx.createOscillator();
+  const bodyGain = ctx.createGain();
+  bodyOsc.type = "sine";
+  bodyOsc.frequency.setValueAtTime(215 * pitchVar, t);
+  bodyOsc.frequency.exponentialRampToValueAtTime(125, t + 0.016);
+
+  bodyGain.gain.setValueAtTime(vol * 0.16, t);
+  bodyGain.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+
+  bodyOsc.connect(bodyGain);
+  bodyGain.connect(ctx.destination);
+  bodyOsc.start(t);
+  bodyOsc.stop(t + 0.02);
+}
+
+/**
+ * Dull rubber/felt rail cushion rebound thump.
+ */
+export function playCushionBounce(speed: number) {
+  const now = performance.now();
+  if (now - lastCushionSoundTime < 35) return;
+  lastCushionSoundTime = now;
+
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === "suspended") return;
+  const t = ctx.currentTime;
+
+  const vol = Math.min(0.85, Math.max(0.06, speed / 18));
 
   const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
   const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
 
   osc.type = "sine";
-  osc.frequency.setValueAtTime(1420 + Math.random() * 260, t);
-  osc.frequency.exponentialRampToValueAtTime(320, t + 0.045);
+  osc.frequency.setValueAtTime(135 + Math.random() * 18, t);
+  osc.frequency.exponentialRampToValueAtTime(62, t + 0.036);
 
-  filter.type = "bandpass";
-  filter.frequency.setValueAtTime(1800, t);
-  filter.Q.setValueAtTime(3.8, t);
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(260, t);
 
-  gain.gain.setValueAtTime(vol * 0.95, t);
-  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+  gain.gain.setValueAtTime(vol * 0.42, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
 
   osc.connect(filter);
   filter.connect(gain);
   gain.connect(ctx.destination);
 
   osc.start(t);
-  osc.stop(t + 0.06);
-
-  try {
-    if (!sharedNoiseBuffer || sharedNoiseBuffer.sampleRate !== ctx.sampleRate) {
-      const bufferSize = Math.floor(ctx.sampleRate * 0.025);
-      sharedNoiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const output = sharedNoiseBuffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.005));
-      }
-    }
-    const whiteNoise = ctx.createBufferSource();
-    whiteNoise.buffer = sharedNoiseBuffer;
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(vol * 0.45, t);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
-    whiteNoise.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
-    whiteNoise.start(t);
-  } catch {}
+  osc.stop(t + 0.045);
 }
 
 export function playPocketDrop() {
@@ -94,23 +177,74 @@ export function playPocketDrop() {
   osc.stop(t + 0.22);
 }
 
+/**
+ * Realistic chalked leather cue-tip strike on the cue ball.
+ * Combines a dry leather/chalk transient, a tight wooden shaft/ball thump,
+ * and a subtle high-frequency phenolic click for hard shots.
+ */
 export function playCueStrike(power: number) {
   const ctx = getAudioContext();
-  if (!ctx) return;
+  if (!ctx || ctx.state === "suspended") return;
   const t = ctx.currentTime;
-  const vol = Math.min(1.0, Math.max(0.2, power / 100));
 
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = "triangle";
-  osc.frequency.setValueAtTime(460, t);
-  osc.frequency.exponentialRampToValueAtTime(110, t + 0.07);
-  gain.gain.setValueAtTime(vol * 0.9, t);
-  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(t);
-  osc.stop(t + 0.08);
+  const intensity = Math.min(1.0, Math.max(0.15, power / 100));
+  const vol = Math.pow(intensity, 0.8);
+  const pitchVar = 0.96 + Math.random() * 0.08;
+
+  // 1. Dry leather tip / chalk transient
+  try {
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = getNoiseBuffer(ctx, 0.022, 0.0045, "cue");
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime((1650 + intensity * 700) * pitchVar, t);
+    bp.Q.setValueAtTime(1.8, t);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(vol * 0.58, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.02);
+
+    noiseSrc.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noiseSrc.start(t);
+  } catch {}
+
+  // 2. Tight wooden shaft / solid ball body thump (very short, no cartoon sweep)
+  const thumpOsc = ctx.createOscillator();
+  const thumpFilter = ctx.createBiquadFilter();
+  const thumpGain = ctx.createGain();
+
+  thumpOsc.type = "triangle";
+  thumpOsc.frequency.setValueAtTime(210 * pitchVar, t);
+  thumpOsc.frequency.exponentialRampToValueAtTime(92, t + 0.022);
+
+  thumpFilter.type = "lowpass";
+  thumpFilter.frequency.setValueAtTime(520, t);
+
+  thumpGain.gain.setValueAtTime(vol * 0.52, t);
+  thumpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.026);
+
+  thumpOsc.connect(thumpFilter);
+  thumpFilter.connect(thumpGain);
+  thumpGain.connect(ctx.destination);
+  thumpOsc.start(t);
+  thumpOsc.stop(t + 0.028);
+
+  // 3. Crisp phenolic tip-to-ball click (more audible on firm/break shots)
+  const clickOsc = ctx.createOscillator();
+  const clickGain = ctx.createGain();
+  clickOsc.type = "sine";
+  clickOsc.frequency.setValueAtTime(2450 * pitchVar, t);
+
+  clickGain.gain.setValueAtTime(vol * 0.16 * (0.4 + 0.6 * intensity), t);
+  clickGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.011);
+
+  clickOsc.connect(clickGain);
+  clickGain.connect(ctx.destination);
+  clickOsc.start(t);
+  clickOsc.stop(t + 0.014);
 }
 
 export function playFoulBuzzer() {

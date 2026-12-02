@@ -52,6 +52,7 @@ export interface ShotOutcomeContext {
   ) => void;
   onTurnChange: (nextTurn: "human" | "bot") => void;
   onBallInHand: (hoverPos: { x: number; y: number } | null) => void;
+  onBotBallInHand?: () => void;
   onMessage: (msg: string) => void;
 }
 
@@ -74,6 +75,7 @@ export function resolveShotOutcome(ctx: ShotOutcomeContext) {
     onAssignGroups,
     onTurnChange,
     onBallInHand,
+    onBotBallInHand,
     onMessage,
     mustShootForwardFromBaulk = false,
     oneFifteenUncalledCount = 0,
@@ -252,9 +254,12 @@ export function resolveShotOutcome(ctx: ShotOutcomeContext) {
               : `✋ فاول على الخصم (${foulReason}): الكرة البيضاء بيدك في أي مكان والمضرب لك!`
           );
         } else {
-          // Foul on human: Turn and cue ball go to Bot
-          placeCueBallSafely(balls, tableGeom, baulkLineMaxX);
+          // Foul on human: Turn and cue ball go to Bot (bot will drag cue ball to best spot)
+          if (balls[0]?.isPotted) {
+            placeCueBallSafely(balls, tableGeom, baulkLineMaxX);
+          }
           onBallInHand(null);
+          onBotBallInHand?.();
           onTurnChange("bot");
           onMessage(
             `⚠️ فاول عليك (${foulReason}): انتقل المضرب والكرة البيضاء للخصم.`
@@ -677,6 +682,7 @@ export function resolveShotOutcome(ctx: ShotOutcomeContext) {
           } else {
             placeCueBallSafely(balls, tableGeom, baulkMaxX);
             onBallInHand(null);
+            onBotBallInHand?.();
             onTurnChange("bot");
             onMessage(`⚠️ فاول عليك (+${penalty} للخصم • ${foulReason})! دور الخصم (${hint}).`);
           }
